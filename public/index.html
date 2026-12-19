@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>push_swap explained</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <button class="menu-btn" id="menuBtn" aria-label="Open the menu">☰</button>
+  <a class="brand" href="#overview"><span class="logo">ps</span> push_swap explained</a>
+  <span class="topbar-note">aymissao &amp; moel-mar</span>
+</header>
+
+<div class="layout">
+<nav class="sidebar" id="sidebar">
+  <p class="nav-group">Start</p>
+  <a href="#overview">1. Overview</a>
+  <a href="#rules">2. Stacks &amp; the 11 operations</a>
+  <a href="#flow">3. What main() does</a>
+  <p class="nav-group">Before sorting</p>
+  <a href="#parsing">4. Parsing &amp; errors</a>
+  <a href="#data">5. Data structures &amp; ranks</a>
+  <a href="#disorder">6. The disorder metric</a>
+  <p class="nav-group">The four strategies</p>
+  <a href="#simple">7. --simple: selection sort</a>
+  <a href="#medium">8. --medium: chunk sort</a>
+  <a href="#complex">9. --complex: radix sort</a>
+  <a href="#adaptive">10. --adaptive</a>
+  <a href="#visualizer" class="nav-strong">▶ Visualizer</a>
+  <p class="nav-group">The rest</p>
+  <a href="#bench">11. --bench output</a>
+  <a href="#checker">12. The checker (bonus)</a>
+  <a href="#build">13. Makefile, Norm &amp; leaks</a>
+  <a href="#code">14. Source code</a>
+  <a href="#defense">15. Defense questions</a>
+</nav>
+
+<main id="main">
+
+<!-- ============================== 1 ============================== -->
+<section id="overview" class="page">
+  <p class="kicker">1 · Overview</p>
+  <h1>push_swap, explained from the start</h1>
+  <p class="lead">You get a list of different integers in stack <b>a</b>. Using only 11 small moves and a second stack <b>b</b>, you must sort <b>a</b> from smallest (top) to biggest (bottom). The program prints the moves. Fewer moves = better score.</p>
+
+  <div class="cards three">
+    <div class="card"><h3>push_swap</h3><p>Reads the numbers, chooses an algorithm, prints the moves on stdout, one per line.</p><code>./push_swap 3 2 1</code></div>
+    <div class="card"><h3>checker (bonus)</h3><p>Reads the numbers, then reads moves from stdin, runs them and answers <code>OK</code> or <code>KO</code>.</p><code>./push_swap 3 2 1 | ./checker 3 2 1</code></div>
+    <div class="card"><h3>Flags</h3><p><code>--simple</code> <code>--medium</code> <code>--complex</code> <code>--adaptive</code> (default) and <code>--bench</code> (stats on stderr).</p><code>./push_swap --bench --medium 5 1 4</code></div>
+  </div>
+
+  <h2>The idea in one picture</h2>
+  <p>Every strategy is just a different plan for which moves to print. The program never "cheats": it really moves the numbers in its own two stacks while it prints, so what it prints always works.</p>
+  <div class="pipeline">
+    <div class="step"><b>numbers</b><span>3 -1 42 7</span></div><div class="arrow">→</div>
+    <div class="step"><b>check</b><span>ints, no duplicates</span></div><div class="arrow">→</div>
+    <div class="step"><b>ranks</b><span>1 0 3 2</span></div><div class="arrow">→</div>
+    <div class="step"><b>disorder</b><span>0.33</span></div><div class="arrow">→</div>
+    <div class="step"><b>sort</b><span>print moves</span></div>
+  </div>
+
+  <h2>Results we measured</h2>
+  <p>Random lists, default <code>--adaptive</code> mode. The subject's score lines are in the last columns.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Input</th><th>Our average</th><th>Our worst</th><th>Pass</th><th>Good</th><th>Excellent</th></tr></thead>
+    <tbody>
+      <tr><td>100 numbers</td><td><b>~830</b></td><td>1,084</td><td>&lt; 2,000</td><td class="hit">&lt; 1,500</td><td>&lt; 700</td></tr>
+      <tr><td>500 numbers</td><td><b>~6,050</b></td><td>6,784</td><td>&lt; 12,000</td><td class="hit">&lt; 8,000</td><td>&lt; 5,500</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Why do some runs land on exactly 1,084 or 6,784? A random list has a disorder close to 0.5. Above 0.5 adaptive uses radix sort, which always costs the same. Below 0.5 it uses chunk sort, which is cheaper (~590 and ~5,240).</p>
+
+  <h2>How to read this site</h2>
+  <p>Go in order with the menu, or jump straight to the <a href="#visualizer">visualizer</a> and watch each algorithm move the numbers. Every code box shows the <b>real</b> C file from the project, read live from disk by the server.</p>
+</section>
+
+<!-- ============================== 2 ============================== -->
+<section id="rules" class="page">
+  <p class="kicker">2 · The rules</p>
+  <h1>Two stacks and 11 moves</h1>
+  <p class="lead">At the start, all numbers are in <b>a</b> (the first number is on top) and <b>b</b> is empty. At the end, <b>a</b> must be sorted with the smallest on top, and <b>b</b> must be empty.</p>
+
+  <div class="table-wrap"><table class="ops-table">
+    <thead><tr><th>Move</th><th>What it does</th><th>Try it</th></tr></thead>
+    <tbody>
+      <tr><td><code>sa</code></td><td>swap the first 2 of <b>a</b></td><td><button data-op="sa">sa</button></td></tr>
+      <tr><td><code>sb</code></td><td>swap the first 2 of <b>b</b></td><td><button data-op="sb">sb</button></td></tr>
+      <tr><td><code>ss</code></td><td><code>sa</code> and <code>sb</code> at the same time</td><td><button data-op="ss">ss</button></td></tr>
+      <tr><td><code>pa</code></td><td>take the top of <b>b</b>, put it on top of <b>a</b></td><td><button data-op="pa">pa</button></td></tr>
+      <tr><td><code>pb</code></td><td>take the top of <b>a</b>, put it on top of <b>b</b></td><td><button data-op="pb">pb</button></td></tr>
+      <tr><td><code>ra</code></td><td>rotate <b>a</b>: the top goes to the bottom</td><td><button data-op="ra">ra</button></td></tr>
+      <tr><td><code>rb</code></td><td>rotate <b>b</b>: the top goes to the bottom</td><td><button data-op="rb">rb</button></td></tr>
+      <tr><td><code>rr</code></td><td><code>ra</code> and <code>rb</code> at the same time</td><td><button data-op="rr">rr</button></td></tr>
+      <tr><td><code>rra</code></td><td>reverse rotate <b>a</b>: the bottom comes to the top</td><td><button data-op="rra">rra</button></td></tr>
+      <tr><td><code>rrb</code></td><td>reverse rotate <b>b</b>: the bottom comes to the top</td><td><button data-op="rrb">rrb</button></td></tr>
+      <tr><td><code>rrr</code></td><td><code>rra</code> and <code>rrb</code> at the same time</td><td><button data-op="rrr">rrr</button></td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="playground">
+    <div class="pg-stacks">
+      <div><p class="stack-label">stack a <span class="muted">(top first)</span></p><ol class="pg-stack" id="pgA"></ol></div>
+      <div><p class="stack-label">stack b</p><ol class="pg-stack" id="pgB"></ol></div>
+    </div>
+    <div class="pg-side">
+      <p>Moves so far: <b id="pgCount">0</b></p>
+      <p class="pg-log" id="pgLog">—</p>
+      <p id="pgStatus" class="status"></p>
+      <button id="pgReset" class="secondary">New numbers</button>
+    </div>
+  </div>
+  <p class="note">A move that can't do anything (like <code>sa</code> with one number) is allowed: it just changes nothing. Our code checks for that too (<code>if (s-&gt;size &lt; 2) return ;</code>).</p>
+
+  <h2>How a move is written in C</h2>
+  <p>Each move changes the linked list and then calls <code>op_emit</code>, which prints the name and counts it for <code>--bench</code>.</p>
+  <pre class="code" data-src="src/ops/op_push.c"></pre>
+  <pre class="code" data-src="src/ops/op_print.c" data-fn="op_emit"></pre>
+</section>
+
+<!-- ============================== 3 ============================== -->
+<section id="flow" class="page">
+  <p class="kicker">3 · The program</p>
+  <h1>What <code>main()</code> does, step by step</h1>
+  <pre class="code" data-src="src/main.c"></pre>
+  <ol class="steps">
+    <li><b>No arguments</b> → print nothing, exit 0.</li>
+    <li><b><code>ps_init</code></b> fills the context <code>t_ps</code> with zeros. Default strategy = adaptive. <code>print_ops = 1</code> (the checker uses 0).</li>
+    <li><b><code>parse_flags</code></b> reads every argument that starts with <code>--</code>. Unknown flag → <code>Error</code>.</li>
+    <li><b><code>parse_args</code></b> reads the numbers into stack a. Bad number or duplicate → <code>Error</code>.</li>
+    <li><b><code>index_stack</code></b> gives every number its rank (0 = smallest).</li>
+    <li><b><code>compute_disorder</code></b> measures the disorder <i>before any move</i> (the subject asks for this).</li>
+    <li><b><code>set_labels</code></b> picks the name and complexity text for <code>--bench</code>.</li>
+    <li>If a is <b>not sorted</b>, <b><code>run_strategy</code></b> sorts. Already sorted → prints nothing.</li>
+    <li>If <code>--bench</code> was given, <b><code>bench_print</code></b> writes the stats on stderr.</li>
+    <li><b><code>ps_cleanup</code></b> frees every node. No leaks.</li>
+  </ol>
+  <p class="note">Up to 5 numbers always use the selection sort, whatever the flag: it is already the best for tiny lists (at most ~12 moves).</p>
+</section>
+
+<!-- ============================== 4 ============================== -->
+<section id="parsing" class="page">
+  <p class="kicker">4 · Before sorting</p>
+  <h1>Parsing and errors</h1>
+  <p class="lead">On any error the program prints <code>Error</code> followed by a newline on <b>stderr</b>, frees everything and exits with code 1.</p>
+  <div class="cards two">
+    <div class="card"><h3>Accepted</h3><ul>
+      <li>Separate arguments: <code>3 2 1</code></li>
+      <li>One string with spaces: <code>"3 2 1"</code></li>
+      <li>A mix: <code>"3 2" 1</code></li>
+      <li>Signs: <code>-5</code>, <code>+7</code></li>
+      <li>Any int from -2147483648 to 2147483647</li>
+    </ul></div>
+    <div class="card"><h3>Error</h3><ul>
+      <li>Not a number: <code>1 two 3</code>, <code>1a</code>, <code>-</code></li>
+      <li>Too big: <code>2147483648</code></li>
+      <li>Duplicates: <code>1 2 1</code> (also <code>0 -0</code>)</li>
+      <li>Empty argument: <code>""</code></li>
+      <li>Unknown flag: <code>--fast</code>, or flags but no numbers</li>
+    </ul></div>
+  </div>
+
+  <h2>Try a command</h2>
+  <p>Type it like in the terminal. This runs the JavaScript copy of the program, which gives the same output as the C one.</p>
+  <div class="terminal">
+    <div class="term-line"><span class="prompt">$&gt; ./push_swap</span><input id="tryInput" value="--bench 4 67 3 87 23" spellcheck="false" aria-label="Arguments for push_swap"><button id="tryRun">Run</button></div>
+    <div class="term-examples">Examples:
+      <button class="chip" data-try="2 1 3 6 5 8">2 1 3 6 5 8</button>
+      <button class="chip" data-try="&quot;3 2 1&quot;">"3 2 1"</button>
+      <button class="chip" data-try="1 2 2">1 2 2</button>
+      <button class="chip" data-try="1 2147483648">1 2147483648</button>
+      <button class="chip" data-try="--fast 1 2">--fast 1 2</button>
+      <button class="chip" data-try="--bench">--bench</button>
+      <button class="chip" data-try="1 2 3">1 2 3</button>
+    </div>
+    <pre id="tryOut" class="term-out"></pre>
+  </div>
+
+  <h2>The code</h2>
+  <p><code>parse_int_strict</code> reads the sign, then digits only, and stops as soon as the number leaves the int range:</p>
+  <pre class="code" data-src="src/parsing/validate.c" data-fn="parse_int_strict"></pre>
+  <p>Each argument is split on spaces, so <code>"3 2 1"</code> works. An empty word list means an empty argument, which is an error:</p>
+  <pre class="code" data-src="src/parsing/parse_args.c"></pre>
+</section>
+
+<!-- ============================== 5 ============================== -->
+<section id="data" class="page">
+  <p class="kicker">5 · Before sorting</p>
+  <h1>Data structures and ranks</h1>
+  <p class="lead">A stack is a <b>doubly linked list</b>: each node knows the one above and below. We keep pointers to the top and the bottom, so every move is O(1): no loop, no copy.</p>
+  <pre class="code" data-src="includes/push_swap.h" data-fn="t_node|t_stack|t_ps"></pre>
+  <div class="cards two">
+    <div class="card"><h3><code>value</code> vs <code>index</code></h3><p><code>value</code> is the number you typed. <code>index</code> is its <b>rank</b>: how many numbers are smaller. The smallest has rank 0, the biggest has rank n-1.</p></div>
+    <div class="card"><h3>Why ranks?</h3><p>Numbers can be anything (<code>-5000 42 7</code>). Ranks are always <code>0 … n-1</code>. Chunk sort needs "the next 20 ranks", and radix sort needs non-negative numbers to read their bits.</p></div>
+  </div>
+  <h2>Example</h2>
+  <div class="rank-demo" id="rankDemo"></div>
+  <pre class="code" data-src="src/parsing/index_stack.c" data-fn="index_stack"></pre>
+  <p class="note">This is O(n²): for each number we count the smaller ones. For 500 numbers that is 250,000 checks, which is instant. It does not print any move, so it does not affect the score.</p>
+  <h2>No global variables</h2>
+  <p>Everything lives in one <code>t_ps</code> struct (both stacks, the strategy, the bench counters, <code>print_ops</code>) passed by pointer. push_swap and the checker share the same stack and move code; the checker just sets <code>print_ops</code> to 0 so the moves stay silent.</p>
+</section>
+
+<!-- ============================== 6 ============================== -->
+<section id="disorder" class="page">
+  <p class="kicker">6 · Before sorting</p>
+  <h1>The disorder metric</h1>
+  <p class="lead">Look at every pair of numbers (i before j). If the first is bigger than the second, that pair is a <b>mistake</b>. Disorder = mistakes ÷ pairs.</p>
+  <div class="formula">disorder = <span class="frac"><span>mistakes</span><span>n (n − 1) / 2</span></span></div>
+  <div class="cards three">
+    <div class="card"><h3>0</h3><p>Already sorted: no pair is wrong.</p><code>1 2 3 4</code></div>
+    <div class="card"><h3>≈ 0.5</h3><p>Random: about half the pairs are wrong.</p><code>3 1 4 2</code></div>
+    <div class="card"><h3>1</h3><p>Reversed: every pair is wrong.</p><code>4 3 2 1</code></div>
+  </div>
+  <h2>Calculator</h2>
+  <div class="calc">
+    <input id="disInput" value="2 1 3 6 5 8" spellcheck="false" aria-label="Numbers for the disorder calculator">
+    <div id="disOut"></div>
+  </div>
+  <pre class="code" data-src="src/bench/disorder.c" data-fn="compute_disorder"></pre>
+  <p class="note">It is computed on the starting list, before any move, as the subject asks. With 0 or 1 number there are no pairs, so it returns 0.</p>
+</section>
+
+<!-- ============================== 7 ============================== -->
+<section id="simple" class="page">
+  <p class="kicker">7 · Strategy · O(n²)</p>
+  <h1><code>--simple</code>: selection sort</h1>
+  <p class="lead">Find the smallest number in a, bring it to the top, push it to b. Repeat. When 3 are left, sort them by hand. Then push everything back.</p>
+  <ol class="steps">
+    <li>Find the position of the smallest number in a.</li>
+    <li>If it is in the top half, use <code>ra</code>. If it is in the bottom half, use <code>rra</code> (shorter way).</li>
+    <li><code>pb</code>. b now holds the smallest numbers, the smallest at the bottom of b.</li>
+    <li>When 3 numbers are left in a: <code>sort_three</code> (at most 2 moves).</li>
+    <li><code>pa</code> until b is empty. The top of b is always the biggest number in b, so each <code>pa</code> puts the right number on top of a.</li>
+  </ol>
+  <div class="mini-vis" data-strategy="simple" data-values="5 2 9 1 7 3"></div>
+  <h2>Why O(n²)?</h2>
+  <p>To bring a number to the top you do at most <b>n/2</b> rotations, plus 1 <code>pb</code> and 1 <code>pa</code>. You do this for n numbers: <b>n × (n/2 + 2)</b> moves at most → O(n²). On a random list of 100 it costs about 1,450 moves, on 500 about 32,000.</p>
+  <h2>sort_three</h2>
+  <p>Put the biggest at the bottom (<code>ra</code> if it is on top, <code>rra</code> if it is in the middle), then swap the top two if needed. That covers all 6 orders in at most 2 moves.</p>
+  <pre class="code" data-src="src/algo/sort_simple.c" data-fn="sort_simple"></pre>
+  <pre class="code" data-src="src/algo/sort_small.c"></pre>
+  <pre class="code" data-src="src/algo/rotate_utils.c" data-fn="shortest_rotation"></pre>
+</section>
+
+<!-- ============================== 8 ============================== -->
+<section id="medium" class="page">
+  <p class="kicker">8 · Strategy · O(n√n)</p>
+  <h1><code>--medium</code>: chunk sort</h1>
+  <p class="lead">Push the numbers to b in groups ("chunks") of close ranks, so that b is <i>almost</i> sorted. Then bring them back from the biggest to the smallest.</p>
+  <h2>Phase 1: push to b</h2>
+  <p><code>pushed</code> counts how many numbers are already in b. <code>step</code> is about <b>2·√n</b> (20 for 100 numbers, 44 for 500). Look at the top of a:</p>
+  <ul>
+    <li>rank &lt; <code>pushed</code> → <code>pb</code> then <code>rb</code>: it is a small one, send it to the <b>bottom</b> of b.</li>
+    <li>rank &lt; <code>pushed + step</code> → <code>pb</code>: it stays at the <b>top</b> of b.</li>
+    <li>otherwise → <code>ra</code>: not its turn yet, look at the next one.</li>
+  </ul>
+  <p>The window <code>[pushed, pushed + step)</code> slides up every time we push. Small ranks pile at the bottom of b, big ones at the top, so b looks like a rough "mountain".</p>
+  <h2>Phase 2: back to a</h2>
+  <p>The biggest number of b is always close to the top or the bottom of b. Rotate it to the top by the shorter way, <code>pa</code>. Repeat until b is empty. a fills from the biggest (bottom) to the smallest (top).</p>
+  <div class="mini-vis" data-strategy="medium" data-values="12 3 17 8 1 14 6 19 10 4 15 0 9 18 2 11 7 16 5 13"></div>
+  <h2>Why O(n√n)?</h2>
+  <p>In phase 1, a number waits at most one trip around a for each chunk. There are about <b>n / step = √n / 2</b> chunks, and one trip is at most n moves → about <b>n·√n</b>. In phase 2, the biggest is never more than about one chunk (~step) away from an end of b, so each <code>pa</code> costs O(√n) → <b>n·√n</b>. Total: O(n√n).</p>
+  <pre class="code" data-src="src/algo/sort_medium.c"></pre>
+</section>
+
+<!-- ============================== 9 ============================== -->
+<section id="complex" class="page">
+  <p class="kicker">9 · Strategy · O(n log n)</p>
+  <h1><code>--complex</code>: radix sort</h1>
+  <p class="lead">Write every rank in binary. Sort by the last bit, then by the next bit, and so on. After the last bit, a is sorted.</p>
+  <h2>One pass (one bit)</h2>
+  <ul>
+    <li>Go through a exactly once (n numbers).</li>
+    <li>Bit is <b>0</b> → <code>pb</code> (goes to b).</li>
+    <li>Bit is <b>1</b> → <code>ra</code> (stays in a, goes to the bottom).</li>
+    <li>Then <code>pa</code> everything back. Now all the 0s are above all the 1s, and inside each group the old order is kept.</li>
+  </ul>
+  <div class="bits-demo" id="bitsDemo"></div>
+  <p>Keeping the old order inside each group is what makes it work (a "stable" pass): after sorting by bit 1, numbers with the same bit 1 are still sorted by bit 0, and so on.</p>
+  <h2>Why O(n log n)?</h2>
+  <p>Ranks go up to n-1, so they need <b>⌈log₂ n⌉</b> bits: 7 bits for 100, 9 bits for 500. Each pass costs n moves (one <code>pb</code> or <code>ra</code> per number) plus one <code>pa</code> per 0. So at most <b>2·n·log₂ n</b> moves.</p>
+  <p>The count never depends on the order of the input: it is always <b>1,084</b> for 100 numbers and <b>6,784</b> for 500. Simple and predictable, but more than chunk sort on random lists.</p>
+  <div class="mini-vis" data-strategy="complex" data-values="5 2 7 0 6 3 1 4"></div>
+  <pre class="code" data-src="src/algo/sort_complex.c"></pre>
+</section>
+
+<!-- ============================== 10 ============================== -->
+<section id="adaptive" class="page">
+  <p class="kicker">10 · Strategy · default</p>
+  <h1><code>--adaptive</code>: choose by disorder</h1>
+  <p class="lead">Adaptive has no algorithm of its own. It looks at the disorder (measured before any move) and runs one of the other three.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Disorder</th><th>Runs</th><th>Bound the subject asks for</th></tr></thead>
+    <tbody>
+      <tr><td>&lt; 0.2</td><td><code>--simple</code> (selection)</td><td>O(n²)</td></tr>
+      <tr><td>0.2 ≤ d &lt; 0.5</td><td><code>--medium</code> (chunk)</td><td>O(n√n)</td></tr>
+      <tr><td>≥ 0.5</td><td><code>--complex</code> (radix)</td><td>O(n log n)</td></tr>
+    </tbody>
+  </table></div>
+  <pre class="code" data-src="src/algo/sort_adaptive.c" data-fn="sort_adaptive"></pre>
+  <h2>Why these choices</h2>
+  <ul>
+    <li><b>Below 0.2</b>, the list is almost sorted: the smallest number is often near the top, so the selection sort needs few rotations.</li>
+    <li><b>Between 0.2 and 0.5</b>, chunk sort only goes around a a few times per chunk.</li>
+    <li><b>From 0.5</b>, the list is close to random, and radix costs the same whatever the order.</li>
+  </ul>
+  <h2>Try it</h2>
+  <div class="calc">
+    <label>Numbers: <input id="adaN" type="range" min="10" max="500" value="100" aria-label="How many numbers"> <b id="adaNOut">100</b></label>
+    <label>Swaps from sorted: <input id="adaS" type="range" min="0" max="600" value="600" aria-label="How many random swaps"> <b id="adaSOut">600</b></label>
+    <button id="adaGo">Make a list</button>
+    <div id="adaOut"></div>
+  </div>
+  <p class="note">Weak case to know about: a crafted list of 500 numbers just under 0.2 disorder, with many numbers far from their place, can cost about 20,000 moves with the selection sort. Random lists never fall that low, so the subject's tests don't hit it.</p>
+</section>
+
+<!-- ============================== VIS ============================== -->
+<section id="visualizer" class="page wide">
+  <p class="kicker">Visualizer</p>
+  <h1>Watch the algorithms move</h1>
+  <p class="lead">Each bar is a number. Longer bar = bigger rank. Left is stack a, right is stack b, top of the stack at the top.</p>
+  <div class="vis-controls">
+    <label>Strategy
+      <select id="visStrategy">
+        <option value="adaptive">adaptive</option>
+        <option value="simple">simple</option>
+        <option value="medium">medium</option>
+        <option value="complex">complex</option>
+      </select>
+    </label>
+    <label>Size <input id="visN" type="number" min="1" max="500" value="100" aria-label="How many numbers"></label>
+    <label>Order
+      <select id="visOrder">
+        <option value="random">random</option>
+        <option value="almost">almost sorted</option>
+        <option value="half">a bit mixed</option>
+        <option value="reverse">reversed</option>
+      </select>
+    </label>
+    <button id="visNew">New list</button>
+    <details class="custom"><summary>Your own numbers</summary>
+      <input id="visCustom" placeholder="e.g. 4 67 3 87 23" spellcheck="false" aria-label="Your own numbers"><button id="visUse" class="secondary">Use</button>
+    </details>
+  </div>
+  <div class="vis-info" id="visInfo"></div>
+  <div class="vis-wrap">
+    <canvas id="visCanvas" width="1000" height="520"></canvas>
+  </div>
+  <div class="vis-play">
+    <button id="visStart" title="Back to the start">⏮</button>
+    <button id="visBack" title="One move back">◀</button>
+    <button id="visPlay" class="play" title="Play / pause">▶ Play</button>
+    <button id="visStep" title="One move forward">▶|</button>
+    <button id="visEnd" title="Jump to the end">⏭</button>
+    <label class="speed">Speed <input id="visSpeed" type="range" min="1" max="100" value="55" aria-label="Speed"></label>
+    <span id="visPos" class="pos"></span>
+  </div>
+  <div class="vis-bottom">
+    <div><p class="stack-label">Moves (current one highlighted)</p><div id="visOps" class="ops-strip"></div></div>
+    <div><p class="stack-label">--bench output</p><pre id="visBench" class="term-out small"></pre></div>
+  </div>
+</section>
+
+<!-- ============================== 11 ============================== -->
+<section id="bench" class="page">
+  <p class="kicker">11 · The rest</p>
+  <h1><code>--bench</code> output</h1>
+  <p class="lead">With <code>--bench</code>, after sorting, the program prints stats on <b>stderr</b>. stdout still has only the moves, so you can pipe it to the checker.</p>
+  <pre class="term-out">$&gt; ./push_swap --bench 4 67 3 87 23 2&gt; bench.txt | ./checker 4 67 3 87 23
+OK
+$&gt; cat bench.txt
+<span id="benchSample"></span></pre>
+  <ul>
+    <li><b>disorder</b>: as a percent with 2 decimals.</li>
+    <li><b>strategy</b>: the flag name and its complexity class. For adaptive, the class of the regime it picked.</li>
+    <li><b>total_ops</b> and one counter per move.</li>
+  </ul>
+  <p>The counters are added in <code>op_emit</code>, the same place that prints, so the total always matches the number of printed lines.</p>
+  <pre class="code" data-src="src/bench/bench_print.c" data-fn="put_disorder|bench_print"></pre>
+  <pre class="code" data-src="src/bench/bench_labels.c"></pre>
+</section>
+
+<!-- ============================== 12 ============================== -->
+<section id="checker" class="page">
+  <p class="kicker">12 · Bonus</p>
+  <h1>The checker</h1>
+  <p class="lead">It reads the numbers like push_swap, then reads moves from stdin one line at a time (<code>get_next_line</code>), runs them silently, and answers:</p>
+  <div class="cards three">
+    <div class="card"><h3>OK</h3><p>a is sorted and b is empty.</p></div>
+    <div class="card"><h3>KO</h3><p>The moves are valid, but a is not sorted or b is not empty.</p></div>
+    <div class="card"><h3>Error</h3><p>Bad numbers, or a line that is not exactly one of the 11 moves (<code>"ra "</code> or <code>RA</code> are errors).</p></div>
+  </div>
+  <h2>Try it</h2>
+  <div class="calc">
+    <label>Numbers <input id="ckNums" value="3 2 1" spellcheck="false" aria-label="Numbers for the checker"></label>
+    <label>Moves (one per line)</label>
+    <textarea id="ckOps" rows="5" spellcheck="false" aria-label="Moves for the checker">sa
+rra</textarea>
+    <button id="ckRun">Run checker</button>
+    <pre id="ckOut" class="term-out"></pre>
+  </div>
+  <pre class="code" data-src="bonus/checker_bonus.c" data-fn="main"></pre>
+  <pre class="code" data-src="bonus/read_ops_bonus.c" data-fn="read_and_exec_ops"></pre>
+  <p class="note">After a bad line it keeps reading to the end of stdin, freeing each line, then prints <code>Error</code>. That way nothing leaks and the pipe is not broken.</p>
+</section>
+
+<!-- ============================== 13 ============================== -->
+<section id="build" class="page">
+  <p class="kicker">13 · The rest</p>
+  <h1>Makefile, Norm and leaks</h1>
+  <div class="cards two">
+    <div class="card"><h3>Makefile rules</h3><ul>
+      <li><code>make</code> / <code>all</code> → push_swap</li>
+      <li><code>make bonus</code> → checker</li>
+      <li><code>clean</code>, <code>fclean</code>, <code>re</code></li>
+      <li>Flags: <code>-Wall -Wextra -Werror</code></li>
+    </ul></div>
+    <div class="card"><h3>No relink</h3><p>Objects go to <code>obj/</code> and depend on their <code>.c</code> and the headers. Running <code>make</code> twice does nothing the second time. libft is built first with its own Makefile.</p></div>
+  </div>
+  <div class="cards two">
+    <div class="card"><h3>Norm</h3><ul>
+      <li>Max 25 lines per function, 5 functions per file</li>
+      <li>Max 4 parameters, 5 variables</li>
+      <li>No <code>for</code>, <code>switch</code>, ternary</li>
+      <li>norminette passes on all 34 files</li>
+    </ul></div>
+    <div class="card"><h3>Memory</h3><ul>
+      <li>Every <code>malloc</code> checked</li>
+      <li><code>ps_error</code> frees everything before exit</li>
+      <li><code>ft_split</code> results freed after use</li>
+      <li>Tested with AddressSanitizer: no leaks</li>
+    </ul></div>
+  </div>
+  <pre class="code" data-src="Makefile"></pre>
+</section>
+
+<!-- ============================== 14 ============================== -->
+<section id="code" class="page wide">
+  <p class="kicker">14 · Source code</p>
+  <h1>Browse the real files</h1>
+  <p class="lead">Read live from <code id="projPath">push_swap/</code> on your disk. Click a file.</p>
+  <div class="browser">
+    <div class="file-list" id="fileList">Loading…</div>
+    <pre class="code viewer" id="fileView"><span class="muted">Pick a file on the left.</span></pre>
+  </div>
+</section>
+
+<!-- ============================== 15 ============================== -->
+<section id="defense" class="page">
+  <p class="kicker">15 · Defense</p>
+  <h1>Questions you may get</h1>
+  <p class="lead">Short answers. Click a question.</p>
+  <div class="qa">
+    <details><summary>Why do you use ranks instead of the real values?</summary><p>Values can be negative or far apart. Ranks are always 0 … n-1. Chunk sort needs "the next <code>step</code> ranks", and radix sort reads the bits of a non-negative number. Sorting ranks gives the same order as sorting values.</p></details>
+    <details><summary>Why is the selection sort O(n²)?</summary><p>Each number needs at most n/2 rotations to reach the top, plus <code>pb</code> and <code>pa</code>. n numbers × (n/2 + 2) moves = O(n²).</p></details>
+    <details><summary>Why is the chunk size 2·√n?</summary><p>With chunks of size k, phase 1 costs about n·n/k (one trip around a per chunk) and phase 2 costs about n·k (the max can be ~k away). Both are balanced when k is about √n, which gives O(n√n). The factor 2 was simply the best in our tests.</p></details>
+    <details><summary>What does the <code>rb</code> in chunk sort do?</summary><p>If the number's rank is below <code>pushed</code>, it is one of the smaller ones of the window, so we send it to the bottom of b. Small numbers gather at the bottom, big ones at the top. Then the biggest of b is always near an end, so pulling it back is cheap.</p></details>
+    <details><summary>Why does radix sort work?</summary><p>Each pass is stable: 0s go above 1s and inside each group the old order stays. After the pass on bit k, the list is sorted by the last k+1 bits. After the last bit it is fully sorted.</p></details>
+    <details><summary>Why is radix always 1,084 for 100 and 6,784 for 500?</summary><p>Every pass does exactly one <code>pb</code> or <code>ra</code> per number, plus one <code>pa</code> per 0 bit. The ranks are always 0 … n-1 whatever the input order, so the number of 0 bits is always the same.</p></details>
+    <details><summary>Why is radix O(n log n)?</summary><p>There are ⌈log₂ n⌉ bits, and each pass costs at most 2n moves. So at most 2·n·log₂ n.</p></details>
+    <details><summary>Why not use radix for everything?</summary><p>On random lists chunk sort is cheaper (~5,240 vs 6,784 for 500). On almost sorted lists, the selection sort is much cheaper. Adaptive uses each where the subject asks for its complexity.</p></details>
+    <details><summary>Why the thresholds 0.2 and 0.5?</summary><p>They come from the subject: below 0.2 an O(n²) method, between 0.2 and 0.5 an O(n√n) method, from 0.5 an O(n log n) method. We give each regime the strategy with exactly that bound.</p></details>
+    <details><summary>What is the disorder of a sorted list, a reversed list and a random list?</summary><p>0, 1 and about 0.5. It is the share of pairs (i before j) where the first is bigger.</p></details>
+    <details><summary>What does <code>./push_swap 1 2 3</code> print?</summary><p>Nothing. The list is already sorted, so no move is needed. Exit code 0.</p></details>
+    <details><summary>What does <code>./push_swap</code> with no argument do? And <code>./push_swap --bench</code>?</summary><p>No argument: prints nothing. <code>--bench</code> with no numbers: <code>Error</code>, because there is nothing to sort after the flags.</p></details>
+    <details><summary>How do you detect overflow?</summary><p><code>parse_int_strict</code> builds the number in a <code>long long</code> one digit at a time and stops as soon as it goes past <code>INT_MAX</code> or <code>INT_MIN</code>.</p></details>
+    <details><summary>Why is <code>0 -0</code> an error?</summary><p>Both read as 0, so it is a duplicate.</p></details>
+    <details><summary>How do you avoid leaks on error?</summary><p>Every error goes through <code>ps_error</code>, which frees both stacks before printing <code>Error</code> and exiting. Split arrays are freed in <code>parse_one_arg</code> before returning.</p></details>
+    <details><summary>Why a doubly linked list?</summary><p>With top and bottom pointers, every move (swap, push, rotate, reverse rotate) is O(1): just a few pointer changes, no shifting of an array.</p></details>
+    <details><summary>How does the checker stay silent?</summary><p>It uses the same move functions, but its <code>t_ps</code> has <code>print_ops = 0</code>, so <code>op_emit</code> returns before printing.</p></details>
+    <details><summary>How is <code>--bench</code> kept off stdout?</summary><p>All bench text uses file descriptor 2 (stderr). The moves use fd 1. So <code>| ./checker</code> only receives moves.</p></details>
+    <details><summary>Who did what?</summary><p>moel-mar wrote the first versions of parsing, the stack utilities and the 11 moves. aymissao wrote libft, the Makefile and the headers. The README lists the full split in its Contributions section, and how AI was used in its Resources section.</p></details>
+  </div>
+</section>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+
+<script src="pushswap.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
